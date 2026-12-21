@@ -50,11 +50,13 @@ Pour installer sans questions (Ansible, scripts) :
 L'agent mesure l'intérieur de sa machine. Uptime Kuma vérifie de l'extérieur qu'un service répond (HTTP, ping, port, DNS, certificat). Un agent peut lire les sondes d'un Uptime Kuma du même réseau et les transmettre à Network :
 
 1. dans Uptime Kuma, créez une clé dans **Paramètres > Clés API** ;
-2. sur la machine de l'agent, lancez `sudo horus-agent uptime-kuma` et donnez l'adresse et la clé.
+2. dans Network, ouvrez la fiche de l'agent (**Administration > Agents**) et donnez l'adresse et la clé. Elles sont chiffrées dans le navigateur pour cet agent : Network ne peut pas les lire.
+
+Ou directement sur la machine de l'agent : `sudo horus-agent uptime-kuma`. C'est la seule façon si les mises à jour à distance sont refusées.
 
 Sans questions : `sudo horus-agent uptime-kuma --url http://192.168.1.10:3001 --key-file /root/kuma.key`.
 
-L'agent lit seulement `/metrics`. La clé reste dans `/etc/horus-agent/config.json` et n'est jamais envoyée à Network. Des adresses surveillées, seuls le protocole, l'hôte et le port sont transmis.
+L'agent lit seulement `/metrics`. La clé reste sur la machine. Des adresses surveillées, seuls le protocole, l'hôte et le port sont transmis.
 
 Avec Uptime Kuma 1.x, `/metrics` ne donne pas l'identifiant des sondes : en renommer une ou changer son adresse la fait passer pour une nouvelle, à replacer. Uptime Kuma 2 n'a pas cette limite.
 
@@ -65,6 +67,7 @@ Avec Uptime Kuma 1.x, `/metrics` ne donne pas l'identifiant des sondes : en reno
 | `/opt/horus-agent/bin/horus-agent` | binaire, propriété du compte `horus-agent` (mises à jour sans root) |
 | `/etc/horus-agent/config.json` | configuration |
 | `/var/lib/horus-agent/agent.key` | clé privée de l'agent, lisible par lui seul |
+| `/var/lib/horus-agent/uptime_kuma.json` | Uptime Kuma relié depuis Network, lisible par l'agent seul |
 | `/etc/systemd/system/horus-agent.service` | service, avec les protections systemd |
 
 Journal : `journalctl -u horus-agent`.

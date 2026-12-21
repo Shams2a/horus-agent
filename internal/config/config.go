@@ -66,8 +66,8 @@ type Config struct {
 }
 
 // UptimeKuma : instance du réseau local lue par l'agent. La clé API reste
-// dans ce fichier (root, lisible par le seul groupe de l'agent) : elle n'est
-// jamais envoyée à Network.
+// dans ce fichier (root, lisible par le seul groupe de l'agent) ou dans RemoteKumaPath : elle
+// n'est jamais envoyée à Network.
 type UptimeKuma struct {
 	URL    string `json:"url"`
 	APIKey string `json:"api_key"`

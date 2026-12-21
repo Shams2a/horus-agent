@@ -6,7 +6,7 @@ Le cadrage produit vit dans la carte « Monitoring » du board « Fonctionnalit�
 
 - l'agent surveille seulement sa machine en v1, sous Linux ;
 - toutes les connexions partent de l'agent, Network ne contacte jamais la machine ;
-- l'agent n'exécute aucune commande reçue. La seule instruction acceptée est « passer à la version X », limitée aux versions officielles signées et plus récentes ;
+- l'agent n'exécute aucune commande reçue. Il accepte trois demandes, toutes bornées : passer à une version officielle signée et plus récente (§ 7), se désinstaller (§ 7 bis), lire un Uptime Kuma (§ 6 ter). `allow_remote_update` à `false` refuse la première et la dernière ;
 - chaque mesure dit quel agent observe et quelle cible, pour accueillir plus tard un mode sonde sans migration.
 
 ## 1. Généralités
@@ -208,7 +208,8 @@ Réponse `200` :
   "server_time": "2026-11-03T18:42:30Z",
   "report_interval_s": 30,
   "update": { "version": "1.1.0" },
-  "uninstall": false
+  "uninstall": false,
+  "uptime_kuma": null
 }
 ```
 
@@ -227,6 +228,8 @@ Erreurs :
 | 413 | `payload_too_large` | il divise le paquet et réessaie |
 | 429 | `rate_limited` | plus de 30 envois en une minute pour cet agent (`Retry-After: 30`). Il réessaie comme pour un 5xx |
 | 429 ou 5xx | — | il réessaie avec un délai croissant (5 s, 10 s, 20 s, 40 s, puis toutes les minutes), en continuant de mettre en tampon |
+
+`uptime_kuma` (0.4.0) vaut `null`, sauf si un admin a demandé de relier ou de détacher un Uptime Kuma (§ 6 ter).
 
 ### `POST /agent/v1/uninstall` (signé)
 
@@ -254,6 +257,7 @@ L'agent l'envoie aussi pour confirmer une désinstallation demandée depuis Netw
   "allow_remote_update": true,
   "capabilities": ["remote_uninstall"],
   "integrations": ["uptime_kuma"],
+  "config_key": "BHlzh0e5…",
   "repair": []
 }
 ```
@@ -261,6 +265,7 @@ L'agent l'envoie aussi pour confirmer une désinstallation demandée depuis Netw
 - `virtualization` vaut `physical`, `vm`, `lxc`, `container` ou `unknown`. WSL 2 compte comme `vm`.
 - `capabilities` (0.2.0 et suivantes) liste ce que l'installation permet. `remote_uninstall` : le service d'aide root est installé (§ 7 et § 8), la désinstallation peut être demandée depuis Network. Absent : aucune capacité (installations 0.1.x).
 - `integrations` (0.4.0 et suivantes) : sources du réseau local que l'agent lit (§ 6 bis). Absent : aucune. Quand `uptime_kuma` disparaît de la fiche, Network supprime les sondes de cet agent et leurs rattachements.
+- `config_key` (0.4.0 et suivantes) : clé publique pour chiffrer un réglage à l'intention de cet agent (§ 6 ter). Absente si `allow_remote_update` vaut `false`.
 - `clock_offset_s` (0.3.1 et suivantes) : écart corrigé entre l'horloge de la machine et celle de Network, en secondes (positif : la machine retarde). Absent si aucun écart n'a été corrigé.
 - `repair` (0.3.0 et suivantes) liste ce que `install.sh --repair` corrigerait sur la machine ; liste vide si rien. Codes : `binary_writable` (binaire modifiable par le compte de l'agent), `helper_missing` (service d'aide absent), `lxc_unit_missing` (complément LXC absent, l'agent mesure l'hôte), `docker_group` (compte de l'agent dans le groupe `docker`, équivalent à root), `docker_reader_missing` (collecteur `docker` coché sans le service de lecture Docker). Network affiche « À réparer » quand la liste n'est pas vide. Absent à l'inscription et chez les agents plus anciens : Network considère alors à réparer une 0.2.x sans `remote_uninstall`.
 - Les interfaces de boucle locale (`lo`) et les interfaces virtuelles de conteneurs (`veth*`, `docker0`, `br-*`) sont exclues.
@@ -294,7 +299,7 @@ Chaque bloc n'est présent que si son collecteur est actif.
 
 ## 6 bis. Sondes Uptime Kuma
 
-Depuis 0.4.0, un agent peut lire un Uptime Kuma du même réseau (`sudo horus-agent uptime-kuma`). Il interroge `GET <url>/metrics` chaque minute, avec la clé API en mot de passe HTTP Basic et sans suivre de redirection. C'est la seule source stable : Uptime Kuma n'a pas d'API REST officielle.
+Depuis 0.4.0, un agent peut lire un Uptime Kuma du même réseau (relié sur la machine par `sudo horus-agent uptime-kuma`, ou depuis Network, § 6 ter). Il interroge `GET <url>/metrics` chaque minute, avec la clé API en mot de passe HTTP Basic et sans suivre de redirection. C'est la seule source stable : Uptime Kuma n'a pas d'API REST officielle.
 
 La lecture part comme une mesure de plus, avec sa propre cible :
 
@@ -320,9 +325,34 @@ La lecture part comme une mesure de plus, avec sa propre cible :
 - En cas d'échec, `monitors` vaut `null` et `error` vaut `unreachable`, `unauthorized` ou `invalid_response`.
 - Pas de mise en tampon : seule la dernière lecture est envoyée au retour du réseau. Si Network refuse l'envoi (400 ou 413), l'agent le refait sans les sondes, pour ne pas perdre les mesures de la machine.
 
-La clé API reste dans `/etc/horus-agent/config.json`. Elle n'est ni envoyée à Network, ni journalisée.
+La clé API reste sur la machine, dans `/etc/horus-agent/config.json` ou `/var/lib/horus-agent/uptime_kuma.json`. L'agent ne l'envoie jamais à Network et ne la journalise pas.
 
 Network n'enregistre les sondes que si l'organisation a installé l'intégration `horus_uptime_kuma`. Sinon il les ignore, sans erreur.
+
+## 6 ter. Relier Uptime Kuma depuis Network
+
+Un admin (`hnetwork.monitoring.manage`) saisit l'adresse et la clé API dans la fiche de l'agent. **Le navigateur les chiffre pour cet agent** : Network transmet un message qu'il ne peut pas lire, puis l'efface.
+
+1. Le navigateur chiffre `{"url": "…", "api_key": "…"}` avec `config_key` (§ 5).
+2. Au signal de vie suivant, l'agent reçoit `"uptime_kuma": { "id": "<uuid>", "sealed": "<base64>" }`, ou `{ "id": "<uuid>", "remove": true }` pour détacher.
+3. Il déchiffre, vérifie l'adresse et lit `/metrics`. Il n'enregistre rien si la lecture échoue.
+4. Il rend compte aussitôt, dans un nouvel envoi : `"uptime_kuma_result": { "id": "<uuid>", "error": "" }`, avec sa fiche à jour et les sondes. Network répète la demande tant qu'il n'a pas reçu ce résultat ; l'agent ne l'applique qu'une fois.
+
+`error` est vide en cas de succès, sinon `unreachable`, `unauthorized`, `invalid_response` (§ 6 bis), `unreadable` (message illisible), `invalid_url` ou `save_failed`.
+
+L'agent garde ce réglage dans `/var/lib/horus-agent/uptime_kuma.json` (0600), car il ne peut pas écrire dans `/etc`. Ce fichier l'emporte sur `config.json`. La commande `sudo horus-agent uptime-kuma` l'efface et reprend la main.
+
+Chiffrement :
+
+- `config_key` : clé publique P-256 non compressée (65 octets), en base64. L'agent tire la clé privée de sa graine Ed25519 : `HKDF-SHA256(graine, sel vide, "horus-agent config key v1/0")`, 32 octets (le suffixe augmente si la valeur dépasse l'ordre de la courbe).
+- `sealed` : base64(clé publique éphémère, 65 octets ‖ nonce, 12 octets ‖ AES-256-GCM). Clé : `HKDF-SHA256(ECDH, sel = clé éphémère ‖ config_key, "horus-agent config v1")`. Données authentifiées : `agent_id`.
+
+Limites à connaître :
+
+- la clé n'est jamais lisible dans la base, les journaux ou les sauvegardes de Network. Mais Network sert la page qui chiffre : quelqu'un qui contrôlerait le site pourrait la modifier pour capter une clé au moment de la saisie. La commande locale évite ce risque ;
+- quelqu'un qui contrôlerait Network pourrait faire lire à l'agent `/metrics` sur une adresse du réseau local. L'agent ne suit pas les redirections et ne renvoie que des sondes au format d'Uptime Kuma, ou un code d'erreur. Refuser les mises à jour à distance l'empêche.
+
+Un vecteur de test se trouve en annexe B.
 
 ## 7. Mises à jour
 
@@ -373,6 +403,7 @@ Comme pour la mise à jour, Network ne transmet aucun paramètre. Au pire, quelq
 | `/usr/local/bin/horus-agent` | lien vers le binaire, pour les commandes d'admin | `root` |
 | `/etc/horus-agent/config.json` | `api_url`, `download_base_url`, `agent_id`, `collectors`, options | `root`, lisible par `horus-agent` |
 | `/var/lib/horus-agent/agent.key` | clé privée | `horus-agent`, `0600` |
+| `/var/lib/horus-agent/uptime_kuma.json` | Uptime Kuma relié depuis Network (0.4.0) : adresse et clé API | `horus-agent`, `0600` |
 | `/var/lib/horus-agent/requests/` | demandes de l'agent au service d'aide (`update/`, `uninstall`) | `horus-agent` |
 | `/etc/systemd/system/horus-agent.service` | service | `root` |
 | `/etc/systemd/system/horus-agent-helper.path` et `.service` | service d'aide : surveille `requests/` et lance `horus-agent helper` en root | `root` |
@@ -428,4 +459,17 @@ sha256 du corps (hex) :
   f505c4b1229d0c3c57795157e63ff0c469a2e7142ffdc5d961f8e9bfd47893b7
 Signature (base64) :
   PIMYX18loGN0RFLtU0uV0UT2a7l9UavpJO6Sex4r4+QY1mDVxxZuoQ6lj0rgRhfKPqg6TeHUQxRkGVXGl6D7DA==
+```
+
+## Annexe B. Vecteur de test du chiffrement
+
+Message produit par le code du navigateur, ouvert par `internal/sealed/sealed_test.go`. Même graine que l'annexe A.
+
+```
+agent_id : 384f775e-ab56-4537-a2f6-874d8b559314
+config_key :
+  BHlzh0e5MeLuwtGlScEGOB1cxf48zpUa9ZzBx6fOlUv26oUyUXrSRPUhA7JlwXxQfaeu/UWCA7SgPJDGyM0gqZA=
+sealed :
+  BLdhB6F7NNF7aUGi+9XB1U3Ku+rNOzyXWneW13BwHqngMen8sSce1earcDZsRfELcZEvSVQbANUpna3ZogbhzURn+l2GxcX+0wAiEpPzMuXqOYjzdujJznO5hbFTVWEB97v57zvvWJ57xgRFbaBhCSPKtebNJf/PWApjoXae0ZVt18+aGXIRyZj4kQ5IY1Y/VvVOaEPQpg==
+Contenu : {"url":"http://192.168.1.10:3001","api_key":"uk1_exemple"}
 ```
