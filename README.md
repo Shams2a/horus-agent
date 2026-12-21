@@ -38,11 +38,25 @@ Pour installer sans questions (Ansible, scripts) :
 
 | Commande | Rôle |
 |---|---|
+| `sudo horus-agent uptime-kuma` | relie un Uptime Kuma du réseau local (`--remove` pour le détacher) |
 | `horus-agent status` | configuration et état du service |
 | `sudo horus-agent configure` | change ce qui est surveillé, autorise ou refuse les mises à jour à distance |
 | `sudo horus-agent update [version]` | installe la dernière version signée, ou celle indiquée |
 | `sudo horus-agent uninstall` | prévient Network puis supprime l'agent, sa configuration et son compte |
 | `horus-agent run` | boucle de l'agent, lancée par le service systemd |
+
+## Uptime Kuma
+
+L'agent mesure l'intérieur de sa machine. Uptime Kuma vérifie de l'extérieur qu'un service répond (HTTP, ping, port, DNS, certificat). Un agent peut lire les sondes d'un Uptime Kuma du même réseau et les transmettre à Network :
+
+1. dans Uptime Kuma, créez une clé dans **Paramètres > Clés API** ;
+2. sur la machine de l'agent, lancez `sudo horus-agent uptime-kuma` et donnez l'adresse et la clé.
+
+Sans questions : `sudo horus-agent uptime-kuma --url http://192.168.1.10:3001 --key-file /root/kuma.key`.
+
+L'agent lit seulement `/metrics`. La clé reste dans `/etc/horus-agent/config.json` et n'est jamais envoyée à Network. Des adresses surveillées, seuls le protocole, l'hôte et le port sont transmis.
+
+Avec Uptime Kuma 1.x, `/metrics` ne donne pas l'identifiant des sondes : en renommer une ou changer son adresse la fait passer pour une nouvelle, à replacer. Uptime Kuma 2 n'a pas cette limite.
 
 ## Fichiers
 

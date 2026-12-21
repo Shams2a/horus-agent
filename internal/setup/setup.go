@@ -220,6 +220,12 @@ func Setup(ctx context.Context, opts Options) error {
 	facts := collector.Facts(ctx)
 	facts.Collectors = collectors
 	facts.AllowRemoteUpdate = remote
+	// Reprise du même agent : la lecture d'Uptime Kuma est conservée, sinon
+	// Network oublierait ses sondes et leur placement.
+	kumaCfg := keptUptimeKuma(replaceID)
+	if kumaCfg != nil {
+		facts.Integrations = []string{protocol.IntegrationUptimeKuma}
+	}
 
 	enrolled, err := api.Enroll(ctx, protocol.EnrollRequest{
 		Token:          opts.Token,
@@ -247,6 +253,7 @@ func Setup(ctx context.Context, opts Options) error {
 		Collectors:        collectors,
 		MultiProject:      multi,
 		AllowRemoteUpdate: remote,
+		UptimeKuma:        kumaCfg,
 	}
 	if err := config.Save(config.ConfigPath, cfg, gid); err != nil {
 		return err
@@ -540,6 +547,9 @@ func Status(out io.Writer) error {
 	}
 	fmt.Fprintf(out, "Network          %s\n", cfg.APIURL)
 	fmt.Fprintf(out, "Surveillance     %s\n", strings.Join(cfg.Collectors, ", "))
+	if cfg.UptimeKuma != nil {
+		fmt.Fprintf(out, "Uptime Kuma      %s\n", cfg.UptimeKuma.URL)
+	}
 	fmt.Fprintf(out, "Multi-projets    %s\n", yesNo(cfg.MultiProject))
 	fmt.Fprintf(out, "Mises à jour à distance %s\n", yesNo(cfg.AllowRemoteUpdate))
 	return nil

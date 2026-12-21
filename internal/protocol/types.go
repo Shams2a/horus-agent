@@ -154,6 +154,9 @@ type Facts struct {
 	Collectors        []string    `json:"collectors"`
 	AllowRemoteUpdate bool        `json:"allow_remote_update"`
 	Capabilities      []string    `json:"capabilities,omitempty"`
+	// Integrations : sources du réseau local lues par l'agent (0.4.0), par
+	// exemple uptime_kuma. Sans elle, Network oublie les sondes de la source.
+	Integrations []string `json:"integrations,omitempty"`
 	// Ce que « install.sh --repair » corrigerait (0.3.0) : liste vide si
 	// rien. Absent à l'inscription et chez les agents plus anciens.
 	Repair []string `json:"repair"`
@@ -178,8 +181,15 @@ type Target struct {
 	Address string `json:"address,omitempty"`
 }
 
-// TargetSelf est la seule cible de la v1 : la machine de l'agent.
+// TargetSelf : la machine de l'agent.
 var TargetSelf = Target{Kind: "self"}
+
+// TargetUptimeKuma : les sondes d'un Uptime Kuma du réseau local (§ 6 bis).
+// Un Network plus ancien ignore cette cible.
+const TargetUptimeKuma = "uptime_kuma"
+
+// IntegrationUptimeKuma dans Facts.Integrations.
+const IntegrationUptimeKuma = "uptime_kuma"
 
 type Sample struct {
 	Target  Target    `json:"target"`
@@ -243,4 +253,41 @@ type Metrics struct {
 	Network []NetRate   `json:"network,omitempty"`
 	Systemd *Systemd    `json:"systemd,omitempty"`
 	Docker  *Docker     `json:"docker,omitempty"`
+	// Seulement pour la cible uptime_kuma.
+	UptimeKuma *UptimeKuma `json:"uptime_kuma,omitempty"`
+}
+
+// États d'une sonde Uptime Kuma.
+const (
+	MonitorUp          = "up"
+	MonitorDown        = "down"
+	MonitorPending     = "pending"
+	MonitorMaintenance = "maintenance"
+)
+
+// Codes de UptimeKuma.Error.
+const (
+	KumaUnreachable     = "unreachable"
+	KumaUnauthorized    = "unauthorized"
+	KumaInvalidResponse = "invalid_response"
+)
+
+// Monitor est une sonde Uptime Kuma (§ 6 bis).
+type Monitor struct {
+	Key    string `json:"key"`
+	Name   string `json:"name"`
+	Type   string `json:"type"`
+	Target string `json:"target"`
+	Status string `json:"status"`
+	// Absents si la sonde ne les mesure pas.
+	ResponseMS *float64 `json:"response_ms,omitempty"`
+	CertDays   *int     `json:"cert_days,omitempty"`
+	CertValid  *bool    `json:"cert_valid,omitempty"`
+}
+
+// UptimeKuma : toutes les sondes actives, ou la raison de l'échec. Une liste
+// vide veut dire « aucune sonde », une liste absente « lecture impossible ».
+type UptimeKuma struct {
+	Monitors []Monitor `json:"monitors"`
+	Error    string    `json:"error,omitempty"`
 }

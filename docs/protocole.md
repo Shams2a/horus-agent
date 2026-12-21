@@ -198,7 +198,7 @@ Requête :
 - `facts` n'est envoyé qu'au premier envoi après le démarrage, quand la fiche change, et au moins une fois par heure.
 - L'agent relève les mesures toutes les 60 secondes. Un envoi contient donc en général zéro ou une mesure.
 - **Mise en tampon** : tant qu'un envoi échoue, l'agent garde ses mesures en mémoire, sur 24 heures au plus (au-delà, il supprime les plus anciennes). Au retour du réseau, il les renvoie par paquets de 500 mesures au plus, dans l'ordre chronologique.
-- `target.kind` vaut toujours `self` en v1. Le mode sonde ajoutera par exemple `{ "kind": "host", "address": "10.0.0.5" }`.
+- `target.kind` vaut `self` pour la machine de l'agent, ou `uptime_kuma` pour les sondes d'un Uptime Kuma (§ 6 bis). Network ignore une cible qu'il ne connaît pas. Le mode sonde ajoutera par exemple `{ "kind": "host", "address": "10.0.0.5" }`.
 - Network ignore une mesure dont `ts` est postérieur de plus de 5 minutes à l'heure du serveur, ou antérieur de plus de 7 jours. Le reste de l'envoi est accepté.
 
 Réponse `200` :
@@ -253,12 +253,14 @@ L'agent l'envoie aussi pour confirmer une désinstallation demandée depuis Netw
   "collectors": ["system", "systemd"],
   "allow_remote_update": true,
   "capabilities": ["remote_uninstall"],
+  "integrations": ["uptime_kuma"],
   "repair": []
 }
 ```
 
 - `virtualization` vaut `physical`, `vm`, `lxc`, `container` ou `unknown`. WSL 2 compte comme `vm`.
 - `capabilities` (0.2.0 et suivantes) liste ce que l'installation permet. `remote_uninstall` : le service d'aide root est installé (§ 7 et § 8), la désinstallation peut être demandée depuis Network. Absent : aucune capacité (installations 0.1.x).
+- `integrations` (0.4.0 et suivantes) : sources du réseau local que l'agent lit (§ 6 bis). Absent : aucune. Quand `uptime_kuma` disparaît de la fiche, Network supprime les sondes de cet agent et leurs rattachements.
 - `clock_offset_s` (0.3.1 et suivantes) : écart corrigé entre l'horloge de la machine et celle de Network, en secondes (positif : la machine retarde). Absent si aucun écart n'a été corrigé.
 - `repair` (0.3.0 et suivantes) liste ce que `install.sh --repair` corrigerait sur la machine ; liste vide si rien. Codes : `binary_writable` (binaire modifiable par le compte de l'agent), `helper_missing` (service d'aide absent), `lxc_unit_missing` (complément LXC absent, l'agent mesure l'hôte), `docker_group` (compte de l'agent dans le groupe `docker`, équivalent à root), `docker_reader_missing` (collecteur `docker` coché sans le service de lecture Docker). Network affiche « À réparer » quand la liste n'est pas vide. Absent à l'inscription et chez les agents plus anciens : Network considère alors à réparer une 0.2.x sans `remote_uninstall`.
 - Les interfaces de boucle locale (`lo`) et les interfaces virtuelles de conteneurs (`veth*`, `docker0`, `br-*`) sont exclues.
@@ -289,6 +291,38 @@ Chaque bloc n'est présent que si son collecteur est actif.
 - Depuis 0.3.0, l'agent n'accède plus au socket Docker, qui équivaut à root. Il se connecte à `/run/horus-agent/docker.sock` (`horus-agent-docker.socket`, réservé au groupe `horus-agent`). Chaque connexion lance `horus-agent docker-read` en root, qui ne lit rien de ce que l'agent envoie : deux requêtes fixes en lecture seule à Docker (liste et inspection des conteneurs), puis la réponse filtrée ci-dessus. Les installations plus anciennes avaient mis le compte de l'agent dans le groupe `docker` : `--repair` l'en retire et installe ce service.
 - `memory.used_bytes` exclut le cache et les tampons (`MemTotal - MemAvailable`).
 - `disks[].avail_bytes` (0.2.3) : espace libre pour un compte autre que root, sans la réserve d'ext4 (5 % par défaut). Le pourcentage affiché et le seuil se calculent comme `df` : `used_bytes / (used_bytes + avail_bytes)`. Sans `avail_bytes` (agents plus anciens), Network se replie sur `used_bytes / total_bytes`.
+
+## 6 bis. Sondes Uptime Kuma
+
+Depuis 0.4.0, un agent peut lire un Uptime Kuma du même réseau (`sudo horus-agent uptime-kuma`). Il interroge `GET <url>/metrics` chaque minute, avec la clé API en mot de passe HTTP Basic et sans suivre de redirection. C'est la seule source stable : Uptime Kuma n'a pas d'API REST officielle.
+
+La lecture part comme une mesure de plus, avec sa propre cible :
+
+```json
+{
+  "target": { "kind": "uptime_kuma" },
+  "ts": "2026-12-21T18:42:00Z",
+  "metrics": {
+    "uptime_kuma": {
+      "monitors": [
+        { "key": "id:12", "name": "Site public", "type": "http", "target": "https://www.example.com", "status": "up", "response_ms": 84, "cert_days": 41, "cert_valid": true }
+      ]
+    }
+  }
+}
+```
+
+- `key` identifie la sonde pour cet agent : `id:<identifiant>` avec Uptime Kuma 2, `h:<empreinte>` du nom, du type et de l'adresse avec Uptime Kuma 1, qui ne donne pas d'identifiant.
+- `status` vaut `up`, `down`, `pending` ou `maintenance`. Uptime Kuma retire de `/metrics` une sonde en pause ou supprimée : elle disparaît de la liste.
+- `response_ms`, `cert_days` et `cert_valid` sont absents si la sonde ne les mesure pas.
+- `target` se limite au protocole, à l'hôte et au port. Le chemin, les paramètres et les identifiants d'une adresse ne quittent pas le réseau du client.
+- 500 sondes au plus.
+- En cas d'échec, `monitors` vaut `null` et `error` vaut `unreachable`, `unauthorized` ou `invalid_response`.
+- Pas de mise en tampon : seule la dernière lecture est envoyée au retour du réseau. Si Network refuse l'envoi (400 ou 413), l'agent le refait sans les sondes, pour ne pas perdre les mesures de la machine.
+
+La clé API reste dans `/etc/horus-agent/config.json`. Elle n'est ni envoyée à Network, ni journalisée.
+
+Network n'enregistre les sondes que si l'organisation a installé l'intégration `horus_uptime_kuma`. Sinon il les ignore, sans erreur.
 
 ## 7. Mises à jour
 

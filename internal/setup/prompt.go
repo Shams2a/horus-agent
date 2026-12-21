@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"strconv"
 	"strings"
 )
@@ -18,6 +19,8 @@ var ErrNoTerminal = errors.New("aucun terminal disponible : relancez avec --yes 
 type Prompter struct {
 	in  *bufio.Reader
 	out io.Writer
+	// tty : terminal dont on coupe l'écho pendant la saisie d'un secret.
+	tty *os.File
 }
 
 // OpenTTY ouvre /dev/tty, ou l'entrée standard si c'est déjà un terminal.
@@ -26,7 +29,7 @@ func OpenTTY() (*Prompter, func(), error) {
 	if err != nil {
 		return nil, func() {}, ErrNoTerminal
 	}
-	return &Prompter{in: bufio.NewReader(tty), out: tty}, func() { tty.Close() }, nil
+	return &Prompter{in: bufio.NewReader(tty), out: tty, tty: tty}, func() { tty.Close() }, nil
 }
 
 // NewPrompter sert aux tests.
@@ -44,6 +47,44 @@ func (p *Prompter) line() (string, error) {
 		return "", err
 	}
 	return strings.TrimSpace(s), nil
+}
+
+// Ask pose une question ouverte. Entrée seule : la réponse par défaut.
+func (p *Prompter) Ask(question, def string) (string, error) {
+	if def != "" {
+		question += " [" + def + "]"
+	}
+	p.Printf("%s : ", question)
+	answer, err := p.line()
+	if err != nil {
+		return "", err
+	}
+	if answer == "" {
+		return def, nil
+	}
+	return answer, nil
+}
+
+// Secret lit une valeur sans l'afficher.
+func (p *Prompter) Secret(question string) (string, error) {
+	p.Printf("%s (saisie masquée) : ", question)
+	if p.tty != nil {
+		if err := p.stty("-echo"); err != nil {
+			p.Printf("\nImpossible de masquer la saisie, la valeur sera visible : ")
+		} else {
+			defer func() {
+				_ = p.stty("echo")
+				p.Printf("\n")
+			}()
+		}
+	}
+	return p.line()
+}
+
+func (p *Prompter) stty(arg string) error {
+	cmd := exec.Command("stty", arg)
+	cmd.Stdin = p.tty
+	return cmd.Run()
 }
 
 // Confirm pose une question oui / non. Entrée seule : la réponse par défaut.
