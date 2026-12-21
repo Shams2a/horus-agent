@@ -8,6 +8,8 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+
+	"github.com/Shams2a/horus-agent/internal/protocol"
 )
 
 // Emplacements sur la machine.
@@ -59,6 +61,24 @@ type Config struct {
 	Collectors        []string `json:"collectors"`
 	MultiProject      bool     `json:"multi_project"`
 	AllowRemoteUpdate bool     `json:"allow_remote_update"`
+	// UptimeKuma : nil si l'agent ne lit aucun Uptime Kuma (0.4.0).
+	UptimeKuma *UptimeKuma `json:"uptime_kuma,omitempty"`
+}
+
+// UptimeKuma : instance du réseau local lue par l'agent. La clé API reste
+// dans ce fichier (root, lisible par le seul groupe de l'agent) : elle n'est
+// jamais envoyée à Network.
+type UptimeKuma struct {
+	URL    string `json:"url"`
+	APIKey string `json:"api_key"`
+}
+
+// Integrations : sources du réseau local actives, pour la fiche (§ 5).
+func (c *Config) Integrations() []string {
+	if c.UptimeKuma == nil {
+		return nil
+	}
+	return []string{protocol.IntegrationUptimeKuma}
 }
 
 // Has indique si un collecteur est actif.

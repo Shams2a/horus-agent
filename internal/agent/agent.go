@@ -9,6 +9,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"slices"
 	"time"
 
 	"github.com/Shams2a/horus-agent/internal/client"
@@ -49,6 +50,12 @@ type Collector interface {
 	Facts(ctx context.Context) protocol.Facts
 }
 
+// KumaReader lit les sondes d'un Uptime Kuma. En cas d'échec, la mesure
+// renvoyée porte le code d'erreur.
+type KumaReader interface {
+	Sample(ctx context.Context) (protocol.Sample, error)
+}
+
 // Updater installe une version demandée par Network. restart=true : le
 // binaire est remplacé, l'agent doit redémarrer. restart=false : la version
 // est déposée pour le service d'aide root, qui l'installera et relancera
@@ -63,6 +70,8 @@ type Runner struct {
 	Config    *config.Config
 	Client    *client.Client
 	Collector Collector
+	// Kuma lit les sondes Uptime Kuma. Nil si aucune instance n'est configurée.
+	Kuma      KumaReader
 	Update    Updater
 	Uninstall Uninstaller
 	// Capabilities annoncées dans la fiche (§ 5), par exemple remote_uninstall.
@@ -73,7 +82,12 @@ type Runner struct {
 	Log     *slog.Logger
 	Now     func() time.Time
 
-	buffer      []protocol.Sample
+	buffer []protocol.Sample
+	// Dernière lecture d'Uptime Kuma pas encore envoyée. Une seule : Network
+	// n'en garde que l'état courant, Kuma conserve son propre historique.
+	kuma *protocol.Sample
+	// Dernière erreur Kuma journalisée, pour ne pas la répéter chaque minute.
+	kumaError   string
 	batch       int
 	interval    time.Duration
 	factsHash   [32]byte
@@ -156,6 +170,28 @@ func (r *Runner) collect(ctx context.Context) {
 		r.buffer = r.buffer[over:]
 		r.Log.Warn("tampon plein, mesures les plus anciennes supprimées", "supprimées", over)
 	}
+	r.collectKuma(ctx)
+}
+
+func (r *Runner) collectKuma(ctx context.Context) {
+	if r.Kuma == nil {
+		return
+	}
+	s, err := r.Kuma.Sample(ctx)
+	s.TS = s.TS.Add(r.Client.Offset()).Truncate(time.Second)
+	r.kuma = &s
+	message := ""
+	if err != nil {
+		message = err.Error()
+	}
+	if message != r.kumaError {
+		if message != "" {
+			r.Log.Warn("lecture d'Uptime Kuma impossible", "erreur", message)
+		} else {
+			r.Log.Info("Uptime Kuma de nouveau lisible")
+		}
+		r.kumaError = message
+	}
 }
 
 // facts renvoie la fiche à joindre à l'envoi, ou nil si elle n'a pas changé
@@ -165,6 +201,7 @@ func (r *Runner) facts(ctx context.Context) *protocol.Facts {
 	f.Collectors = r.Config.Collectors
 	f.AllowRemoteUpdate = r.Config.AllowRemoteUpdate
 	f.Capabilities = r.Capabilities
+	f.Integrations = r.Config.Integrations()
 	f.Repair = r.Repair
 	if off := r.Client.Offset(); off != 0 {
 		f.ClockOffsetS = int64(off.Round(time.Second) / time.Second)
@@ -190,13 +227,22 @@ func (r *Runner) Flush(ctx context.Context) error {
 		r.init()
 	}
 	facts := r.facts(ctx)
-	for first := true; first || len(r.buffer) > 0; first = false {
+	for first := true; first || len(r.buffer) > 0; {
+		first = false
+		withKuma := r.kuma != nil
 		n := min(r.batch, len(r.buffer))
+		if withKuma {
+			// La lecture d'Uptime Kuma compte dans la limite par envoi.
+			n = min(n, protocol.MaxSamplesPerReport-1)
+		}
 		req := protocol.ReportRequest{
 			AgentVersion: r.Version,
 			SentAt:       r.Now().UTC(),
 			Facts:        facts,
 			Samples:      r.buffer[:n],
+		}
+		if withKuma {
+			req.Samples = append(slices.Clone(req.Samples), *r.kuma)
 		}
 		before := r.Client.Offset()
 		resp, err := r.Client.Report(ctx, req)
@@ -211,6 +257,13 @@ func (r *Runner) Flush(ctx context.Context) error {
 		if client.StatusOf(err) == http.StatusGone {
 			return ErrRevoked
 		}
+		if status := client.StatusOf(err); withKuma && (status == http.StatusBadRequest || status == http.StatusRequestEntityTooLarge) {
+			// Les mesures de la machine passent avant : on les renvoie sans Kuma.
+			r.Log.Warn("envoi refusé avec les sondes Uptime Kuma, nouvel essai sans elles", "erreur", err)
+			r.kuma = nil
+			first = true
+			continue
+		}
 		if err != nil {
 			if done, handled := r.handleError(err, n); handled {
 				if done {
@@ -223,6 +276,7 @@ func (r *Runner) Flush(ctx context.Context) error {
 			return err
 		}
 		r.buffer = r.buffer[n:]
+		r.kuma = nil
 		if facts != nil {
 			r.factsSentAt = r.Now()
 			facts = nil

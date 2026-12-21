@@ -19,6 +19,7 @@ import (
 	"github.com/Shams2a/horus-agent/internal/collect"
 	"github.com/Shams2a/horus-agent/internal/config"
 	"github.com/Shams2a/horus-agent/internal/identity"
+	"github.com/Shams2a/horus-agent/internal/kuma"
 	"github.com/Shams2a/horus-agent/internal/protocol"
 	"github.com/Shams2a/horus-agent/internal/setup"
 	"github.com/Shams2a/horus-agent/internal/update"
@@ -30,6 +31,7 @@ const usage = `horus-agent, agent de monitoring Horus Network
 Usage :
   horus-agent setup --token <jeton> --api-url <url>   Inscrit la machine et démarre le service
   horus-agent configure                              Change ce qui est surveillé
+  horus-agent uptime-kuma                            Relie un Uptime Kuma du réseau local (--remove pour le détacher)
   horus-agent status                                 Affiche la configuration et l'état du service
   horus-agent update [version]                       Installe la dernière version, ou celle indiquée
   horus-agent uninstall                              Prévient Network et supprime l'agent
@@ -63,6 +65,8 @@ func main() {
 		err = cmdSetup(ctx, args)
 	case "configure":
 		err = cmdConfigure(args)
+	case "uptime-kuma":
+		err = cmdUptimeKuma(ctx, args)
 	case "status":
 		err = setup.Status(os.Stdout)
 	case "update":
@@ -162,6 +166,18 @@ func cmdConfigure(args []string) error {
 	}
 	opts.RemoteUpdate = remote.value
 	return setup.Configure(opts)
+}
+
+func cmdUptimeKuma(ctx context.Context, args []string) error {
+	fs := flag.NewFlagSet("uptime-kuma", flag.ContinueOnError)
+	opts := setup.UptimeKumaOptions{Out: os.Stdout}
+	fs.StringVar(&opts.URL, "url", "", "adresse d'Uptime Kuma, par exemple http://192.168.1.10:3001")
+	fs.StringVar(&opts.KeyFile, "key-file", "", "fichier contenant la clé API (sinon elle est demandée)")
+	fs.BoolVar(&opts.Remove, "remove", false, "détacher Uptime Kuma et supprimer sa clé API")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	return setup.UptimeKuma(ctx, opts)
 }
 
 func cmdUninstall(ctx context.Context, args []string) error {
@@ -273,6 +289,9 @@ func cmdRun(ctx context.Context) int {
 			}
 			return os.WriteFile(config.UninstallRequest, nil, 0o640)
 		},
+	}
+	if cfg.UptimeKuma != nil {
+		runner.Kuma = kuma.New(cfg.UptimeKuma.URL, cfg.UptimeKuma.APIKey)
 	}
 	log.Info("agent démarré", "version", version.Version, "agent", cfg.AgentID, "collecteurs", cfg.Collectors)
 	err = runner.Run(ctx)
