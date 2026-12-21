@@ -182,7 +182,7 @@ func Setup(ctx context.Context, opts Options) error {
 	if opts.RemoteUpdate != nil {
 		remote = *opts.RemoteUpdate
 	} else if !opts.Yes {
-		if remote, err = p.Confirm("Autoriser les mises à jour lancées depuis Network ?", true); err != nil {
+		if remote, err = p.Confirm("Autoriser les mises à jour et le réglage d'Uptime Kuma depuis Network ?", true); err != nil {
 			return err
 		}
 	}
@@ -256,6 +256,10 @@ func Setup(ctx context.Context, opts Options) error {
 		UptimeKuma:        kumaCfg,
 	}
 	if err := config.Save(config.ConfigPath, cfg, gid); err != nil {
+		return err
+	}
+	// Déjà repris dans kumaCfg, ou laissé par un autre agent.
+	if err := config.RemoveRemoteKuma(config.RemoteKumaPath); err != nil {
 		return err
 	}
 
@@ -405,7 +409,7 @@ func Configure(opts ConfigureOptions) error {
 	if opts.RemoteUpdate != nil {
 		cfg.AllowRemoteUpdate = *opts.RemoteUpdate
 	} else if !opts.Yes {
-		if cfg.AllowRemoteUpdate, err = p.Confirm("Autoriser les mises à jour lancées depuis Network ?", cfg.AllowRemoteUpdate); err != nil {
+		if cfg.AllowRemoteUpdate, err = p.Confirm("Autoriser les mises à jour et le réglage d'Uptime Kuma depuis Network ?", cfg.AllowRemoteUpdate); err != nil {
 			return err
 		}
 	}
@@ -535,7 +539,7 @@ func Repair(out io.Writer) error {
 
 // Status affiche la configuration et l'état du service.
 func Status(out io.Writer) error {
-	cfg, err := config.Load(config.ConfigPath)
+	cfg, _, err := config.LoadEffective(config.ConfigPath, config.RemoteKumaPath)
 	if err != nil {
 		return fmt.Errorf("agent non installé ou configuration illisible : %w", err)
 	}

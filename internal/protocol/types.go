@@ -88,17 +88,41 @@ type ReportRequest struct {
 	SentAt       time.Time `json:"sent_at"`
 	Facts        *Facts    `json:"facts,omitempty"`
 	Samples      []Sample  `json:"samples"`
+	// UptimeKumaResult : ce qu'a donné la dernière KumaOrder (§ 6 ter).
+	UptimeKumaResult *KumaResult `json:"uptime_kuma_result,omitempty"`
 }
 
 type UpdateOrder struct {
 	Version string `json:"version"`
 }
 
+// KumaOrder relie l'agent à un Uptime Kuma, ou l'en détache (§ 6 ter).
+type KumaOrder struct {
+	ID string `json:"id"`
+	// Sealed : {"url", "api_key"} chiffré pour cet agent par le navigateur.
+	Sealed string `json:"sealed,omitempty"`
+	Remove bool   `json:"remove,omitempty"`
+}
+
+// KumaResult : Error vide si la demande est appliquée, sinon un code de
+// UptimeKuma.Error ou un des trois ci-dessous.
+type KumaResult struct {
+	ID    string `json:"id"`
+	Error string `json:"error"`
+}
+
+const (
+	KumaUnreadable = "unreadable"
+	KumaInvalidURL = "invalid_url"
+	KumaSaveFailed = "save_failed"
+)
+
 type ReportResponse struct {
 	ServerTime      time.Time    `json:"server_time"`
 	ReportIntervalS int          `json:"report_interval_s"`
 	Update          *UpdateOrder `json:"update"`
 	Uninstall       bool         `json:"uninstall"`
+	UptimeKuma      *KumaOrder   `json:"uptime_kuma"`
 }
 
 // ErrorBody est le format d'erreur de toutes les routes (§ 1).
@@ -157,6 +181,9 @@ type Facts struct {
 	// Integrations : sources du réseau local lues par l'agent (0.4.0), par
 	// exemple uptime_kuma. Sans elle, Network oublie les sondes de la source.
 	Integrations []string `json:"integrations,omitempty"`
+	// ConfigKey : clé publique P-256 (base64) pour chiffrer un réglage à
+	// l'intention de cet agent (§ 6 ter). Absente si la machine le refuse.
+	ConfigKey string `json:"config_key,omitempty"`
 	// Ce que « install.sh --repair » corrigerait (0.3.0) : liste vide si
 	// rien. Absent à l'inscription et chez les agents plus anciens.
 	Repair []string `json:"repair"`

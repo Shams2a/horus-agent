@@ -21,6 +21,7 @@ import (
 	"github.com/Shams2a/horus-agent/internal/identity"
 	"github.com/Shams2a/horus-agent/internal/kuma"
 	"github.com/Shams2a/horus-agent/internal/protocol"
+	"github.com/Shams2a/horus-agent/internal/sealed"
 	"github.com/Shams2a/horus-agent/internal/setup"
 	"github.com/Shams2a/horus-agent/internal/update"
 	"github.com/Shams2a/horus-agent/internal/version"
@@ -122,7 +123,7 @@ func cmdSetup(ctx context.Context, args []string) error {
 	fs.StringVar(&metrics, "metrics", "", "collecteurs séparés par des virgules : system, systemd, docker")
 	fs.StringVar(&opts.Project, "project", "", "projet où placer la machine (identifiant ou nom), ou none")
 	fs.Var(&multi, "multi-project", "la machine pourra être placée dans plusieurs projets")
-	fs.Var(&noRemote, "no-remote-update", "refuser les mises à jour lancées depuis Network")
+	fs.Var(&noRemote, "no-remote-update", "refuser les mises à jour et le réglage d'Uptime Kuma depuis Network")
 	fs.Var(&noReplace, "no-replace", "ne pas reprendre l'agent déjà inscrit sur cette machine")
 	fs.BoolVar(&opts.Yes, "yes", false, "ne poser aucune question (valeurs par défaut et options ci-dessus)")
 	fs.BoolVar(&opts.NoService, "no-service", false, "ne pas installer le service systemd (conteneurs sans systemd)")
@@ -152,7 +153,7 @@ func cmdConfigure(args []string) error {
 	var metrics string
 	var remote boolFlag
 	fs.StringVar(&metrics, "metrics", "", "collecteurs séparés par des virgules : system, systemd, docker")
-	fs.Var(&remote, "remote-update", "autoriser (true) ou refuser (false) les mises à jour lancées depuis Network")
+	fs.Var(&remote, "remote-update", "autoriser (true) ou refuser (false) les mises à jour et le réglage d'Uptime Kuma depuis Network")
 	fs.BoolVar(&opts.Yes, "yes", false, "ne poser aucune question")
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -238,7 +239,7 @@ func cmdDockerRead(ctx context.Context) error {
 // cmdRun est la boucle du service. Il renvoie le code de sortie.
 func cmdRun(ctx context.Context) int {
 	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
-	cfg, err := config.Load(config.ConfigPath)
+	cfg, remoteKuma, err := config.LoadEffective(config.ConfigPath, config.RemoteKumaPath)
 	if err != nil {
 		log.Error("configuration inutilisable", "erreur", err)
 		return exitDoNotRestart
@@ -247,6 +248,12 @@ func cmdRun(ctx context.Context) int {
 	if err != nil {
 		log.Error("clé de l'agent illisible", "erreur", err)
 		return exitDoNotRestart
+	}
+	configKey, err := sealed.DeriveKey(key)
+	if err != nil {
+		// Sans elle, l'agent surveille quand même : seul le réglage d'Uptime
+		// Kuma depuis Network n'est pas proposé.
+		log.Warn("clé de configuration indisponible", "erreur", err)
 	}
 	api := client.New(cfg.APIURL)
 	api.AgentID, api.Key = cfg.AgentID, key
@@ -268,6 +275,9 @@ func cmdRun(ctx context.Context) int {
 		Log:          log,
 		Capabilities: capabilities,
 		Repair:       setup.RepairNeeded(cfg),
+
+		ConfigKey:     configKey,
+		KumaStatePath: config.RemoteKumaPath,
 		Update: func(ctx context.Context, target string) (bool, error) {
 			u, err := update.New(cfg.DownloadBaseURL, config.BinaryPath, version.Version)
 			if err != nil {
@@ -289,6 +299,9 @@ func cmdRun(ctx context.Context) int {
 			}
 			return os.WriteFile(config.UninstallRequest, nil, 0o640)
 		},
+	}
+	if remoteKuma != nil {
+		runner.LastKumaResult = protocol.KumaResult{ID: remoteKuma.OrderID}
 	}
 	if cfg.UptimeKuma != nil {
 		runner.Kuma = kuma.New(cfg.UptimeKuma.URL, cfg.UptimeKuma.APIKey)

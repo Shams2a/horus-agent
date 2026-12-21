@@ -28,7 +28,7 @@ func UptimeKuma(ctx context.Context, opts UptimeKumaOptions) error {
 	if err := requireRoot(); err != nil {
 		return err
 	}
-	cfg, err := config.Load(config.ConfigPath)
+	cfg, _, err := config.LoadEffective(config.ConfigPath, config.RemoteKumaPath)
 	if err != nil {
 		return err
 	}
@@ -110,6 +110,10 @@ func saveAndRestart(cfg *config.Config) error {
 	if err := config.Save(config.ConfigPath, cfg, gid); err != nil {
 		return err
 	}
+	// La commande locale l'emporte sur un réglage reçu de Network.
+	if err := config.RemoveRemoteKuma(config.RemoteKumaPath); err != nil {
+		return err
+	}
 	return restartService()
 }
 
@@ -120,7 +124,7 @@ func keptUptimeKuma(replaceID string) *config.UptimeKuma {
 	if replaceID == "" {
 		return nil
 	}
-	old, err := config.Load(config.ConfigPath)
+	old, _, err := config.LoadEffective(config.ConfigPath, config.RemoteKumaPath)
 	if err != nil || old.AgentID != replaceID {
 		return nil
 	}

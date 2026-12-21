@@ -4,6 +4,7 @@ package agent
 
 import (
 	"context"
+	"crypto/ecdh"
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
@@ -71,7 +72,13 @@ type Runner struct {
 	Client    *client.Client
 	Collector Collector
 	// Kuma lit les sondes Uptime Kuma. Nil si aucune instance n'est configurée.
-	Kuma      KumaReader
+	Kuma KumaReader
+	// ConfigKey déchiffre un réglage Uptime Kuma envoyé depuis Network, gardé
+	// dans KumaStatePath (§ 6 ter). LastKumaResult : dernière demande traitée.
+	ConfigKey      *ecdh.PrivateKey
+	KumaStatePath  string
+	LastKumaResult protocol.KumaResult
+
 	Update    Updater
 	Uninstall Uninstaller
 	// Capabilities annoncées dans la fiche (§ 5), par exemple remote_uninstall.
@@ -87,7 +94,9 @@ type Runner struct {
 	// n'en garde que l'état courant, Kuma conserve son propre historique.
 	kuma *protocol.Sample
 	// Dernière erreur Kuma journalisée, pour ne pas la répéter chaque minute.
-	kumaError   string
+	kumaError string
+	// Résultat d'une demande de réglage, à joindre au prochain envoi.
+	kumaResult  *protocol.KumaResult
 	batch       int
 	interval    time.Duration
 	factsHash   [32]byte
@@ -202,6 +211,7 @@ func (r *Runner) facts(ctx context.Context) *protocol.Facts {
 	f.AllowRemoteUpdate = r.Config.AllowRemoteUpdate
 	f.Capabilities = r.Capabilities
 	f.Integrations = r.Config.Integrations()
+	f.ConfigKey = r.configKey()
 	f.Repair = r.Repair
 	if off := r.Client.Offset(); off != 0 {
 		f.ClockOffsetS = int64(off.Round(time.Second) / time.Second)
@@ -240,6 +250,8 @@ func (r *Runner) Flush(ctx context.Context) error {
 			SentAt:       r.Now().UTC(),
 			Facts:        facts,
 			Samples:      r.buffer[:n],
+
+			UptimeKumaResult: r.kumaResult,
 		}
 		if withKuma {
 			req.Samples = append(slices.Clone(req.Samples), *r.kuma)
@@ -277,6 +289,7 @@ func (r *Runner) Flush(ctx context.Context) error {
 		}
 		r.buffer = r.buffer[n:]
 		r.kuma = nil
+		r.kumaResult = nil
 		if facts != nil {
 			r.factsSentAt = r.Now()
 			facts = nil
@@ -289,6 +302,11 @@ func (r *Runner) Flush(ctx context.Context) error {
 			if err := r.applyUpdate(ctx, resp.Update.Version); err != nil {
 				return err
 			}
+		}
+		if r.applyKumaOrder(ctx, resp.UptimeKuma) {
+			// L'admin attend la réponse : elle part avec la nouvelle fiche.
+			facts = r.facts(ctx)
+			first = true
 		}
 	}
 	return nil
