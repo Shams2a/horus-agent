@@ -58,7 +58,7 @@ func UptimeKuma(ctx context.Context, opts UptimeKumaOptions) error {
 		return err
 	}
 	fmt.Fprintf(opts.Out, "Uptime Kuma relié : %d sonde(s) lue(s) sur %s.\n", len(monitors), address)
-	fmt.Fprintln(opts.Out, "Dans Network, installez l'intégration Uptime Kuma depuis la Marketplace et ajoutez-la au projet. Les sondes seront dans le menu Ajouter du canvas.")
+	fmt.Fprintln(opts.Out, "Si ce n'est pas déjà fait, installez l'intégration Uptime Kuma pour l'organisation depuis la Marketplace de Network : elle vaut dans tous ses projets. Les sondes seront dans le menu Ajouter du canvas.")
 	return nil
 }
 
