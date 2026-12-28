@@ -20,7 +20,7 @@ import (
 	"github.com/Shams2a/horus-agent/internal/protocol"
 )
 
-type fakeCollector struct{ n int }
+type fakeCollector struct{ n, software int }
 
 func (f *fakeCollector) Prime() {}
 func (f *fakeCollector) Sample(context.Context, []string) protocol.Sample {
@@ -29,6 +29,10 @@ func (f *fakeCollector) Sample(context.Context, []string) protocol.Sample {
 }
 func (f *fakeCollector) Facts(context.Context) protocol.Facts {
 	return protocol.Facts{Hostname: "srv"}
+}
+func (f *fakeCollector) Software(context.Context) *protocol.Software {
+	f.software++
+	return &protocol.Software{Hash: "h1", CollectedAt: time.Unix(int64(f.software), 0).UTC()}
 }
 
 // fakeNetwork vérifie chaque signature et répond selon `respond`.

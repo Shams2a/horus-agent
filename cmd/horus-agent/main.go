@@ -120,7 +120,7 @@ func cmdSetup(ctx context.Context, args []string) error {
 	fs.StringVar(&opts.Token, "token", "", "jeton d'inscription généré dans l'admin Network")
 	fs.StringVar(&opts.APIURL, "api-url", "", "adresse de l'API Network")
 	fs.StringVar(&opts.DownloadBaseURL, "download-base", config.DefaultDownloadBaseURL, "adresse des Releases pour les mises à jour")
-	fs.StringVar(&metrics, "metrics", "", "collecteurs séparés par des virgules : system, systemd, docker")
+	fs.StringVar(&metrics, "metrics", "", "collecteurs séparés par des virgules : system, systemd, docker, software")
 	fs.StringVar(&opts.Project, "project", "", "projet où placer la machine (identifiant ou nom), ou none")
 	fs.Var(&multi, "multi-project", "la machine pourra être placée dans plusieurs projets")
 	fs.Var(&noRemote, "no-remote-update", "refuser les mises à jour et le réglage d'Uptime Kuma depuis Network")
@@ -152,7 +152,7 @@ func cmdConfigure(args []string) error {
 	opts := setup.ConfigureOptions{Out: os.Stdout}
 	var metrics string
 	var remote boolFlag
-	fs.StringVar(&metrics, "metrics", "", "collecteurs séparés par des virgules : system, systemd, docker")
+	fs.StringVar(&metrics, "metrics", "", "collecteurs séparés par des virgules : system, systemd, docker, software")
 	fs.Var(&remote, "remote-update", "autoriser (true) ou refuser (false) les mises à jour et le réglage d'Uptime Kuma depuis Network")
 	fs.BoolVar(&opts.Yes, "yes", false, "ne poser aucune question")
 	if err := fs.Parse(args); err != nil {

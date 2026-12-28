@@ -141,7 +141,7 @@ Requête :
 }
 ```
 
-- `collectors` reprend les cases cochées dans l'assistant. Valeurs v1 : `system` (processeur, mémoire, disques, réseau), `systemd`, `docker`.
+- `collectors` reprend les cases cochées dans l'assistant. Valeurs : `system` (processeur, mémoire, disques, réseau), `systemd`, `docker`, `software` (0.5.0, § 6 quater ; refusé par un Network antérieur à l'inventaire).
 - `project_id` est facultatif. Il doit figurer dans la liste du préchargement. Network relie alors l'agent à ce projet, la machine apparaissant dans l'onglet Monitoring du menu Ajouter de ce projet, en attente de placement sur le canvas.
 - `replace_agent_id` est facultatif. Il reprend l'agent existant signalé par le préchargement : Network remplace sa clé publique, ses options et sa fiche, et conserve son identifiant et ses liens vers les nœuds.
 
@@ -209,13 +209,15 @@ Réponse `200` :
   "report_interval_s": 30,
   "update": { "version": "1.1.0" },
   "uninstall": false,
-  "uptime_kuma": null
+  "uptime_kuma": null,
+  "software_hash": null
 }
 ```
 
 - `report_interval_s` permet à Network de ralentir un agent. L'agent applique la nouvelle valeur, bornée entre 15 et 300 secondes.
 - `update` vaut `null`, sauf si quelqu'un a demandé une mise à jour dans l'admin **et** si l'agent l'autorise (`allow_remote_update`). Il ne contient qu'un numéro de version (voir § 7).
 - `uninstall` vaut `true` quand un admin a demandé la désinstallation depuis Network (voir § 7 bis). Absent : `false`. Network ne le demande qu'aux agents qui annoncent la capacité `remote_uninstall`.
+- `software_hash` : empreinte du relevé des logiciels que Network possède, `null` s'il n'en a pas (§ 6 quater). Absent : Network ne connaît pas l'inventaire.
 
 Erreurs :
 
@@ -353,6 +355,41 @@ Limites à connaître :
 - quelqu'un qui contrôlerait Network pourrait faire lire à l'agent `/metrics` sur une adresse du réseau local. L'agent ne suit pas les redirections et ne renvoie que des sondes au format d'Uptime Kuma, ou un code d'erreur. Refuser les mises à jour à distance l'empêche.
 
 Un vecteur de test se trouve en annexe B.
+
+## 6 quater. Logiciels installés
+
+Collecteur `software` (0.5.0). L'agent fait un relevé par jour, et au démarrage. Il l'envoie dans un `POST /agent/v1/report` à part, sans mesure, seulement si son empreinte diffère du `software_hash` de la dernière réponse :
+
+```json
+{
+  "agent_version": "0.5.0",
+  "samples": [],
+  "software": {
+    "hash": "<SHA-256 en hexadécimal>",
+    "collected_at": "2026-12-28T06:00:00Z",
+    "package_manager": "dpkg",
+    "packages": [
+      { "name": "libc6", "version": "2.36-9+deb12u8", "arch": "amd64", "source": "glibc" }
+    ],
+    "services": [
+      { "name": "nginx.service", "description": "A high performance web server", "path": "/usr/sbin/nginx", "package": "nginx" }
+    ],
+    "programs": [
+      { "name": "outil", "path": "/opt/outil", "version": "2.4.1" }
+    ],
+    "truncated": false
+  }
+}
+```
+
+- `hash` porte sur le contenu du relevé, sans `collected_at`. Network le garde tel quel.
+- `package_manager` vaut `dpkg`, ou est vide sur un système sans dpkg : `packages` et `programs` sont alors vides, car rien ne dit ce qui vient d'un paquet.
+- `source` et `source_version` : paquet source, seulement s'il diffère du paquet. Les avis de sécurité Debian et Ubuntu le citent.
+- `services` : services systemd en marche. `path` est le programme lancé, **sans ses arguments**, qui peuvent contenir des secrets. `package` est absent si aucun paquet ne le fournit.
+- `programs` : ce qui n'appartient à aucun paquet dans `/opt`, `/srv` et `/usr/local`, ou est lancé par un service. Un dossier compte pour un programme s'il contient un exécutable (trois niveaux au plus). `version` est lue dans un fichier `VERSION` ou `package.json`, le nom du dossier ou les informations d'un binaire Go ; absente sinon. L'agent ne lance jamais un programme pour la lui demander.
+- 5 000 paquets, 500 services et 500 programmes au plus. `truncated` vaut `true` si une liste a été coupée.
+- Un relevé refusé (400 ou 413) n'est pas renvoyé avant le suivant. Network ignore un relevé illisible sans refuser l'envoi.
+- Quand `software` disparaît de `collectors`, Network supprime le relevé.
 
 ## 7. Mises à jour
 

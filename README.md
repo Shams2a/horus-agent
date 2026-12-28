@@ -9,7 +9,7 @@ Agent de monitoring de [Horus Network](https://github.com/Shams2a/H-network-v2).
 - **Il ne fait que surveiller.** L'agent n'exécute aucune commande reçue de Network. La seule instruction qu'il accepte est « passer à la version X », et seulement pour une version officielle, signée et plus récente que la sienne.
 - **Aucune connexion entrante.** C'est toujours l'agent qui contacte Network, en HTTPS. Aucun port n'est ouvert sur la machine.
 - **Pas de droits root.** Le service tourne sous un compte dédié, `horus-agent`, avec les protections de systemd.
-- **Vous choisissez ce qui est surveillé**, à l'installation : système (processeur, mémoire, disques, réseau), services systemd, conteneurs Docker.
+- **Vous choisissez ce qui est surveillé**, à l'installation : système (processeur, mémoire, disques, réseau), services systemd, conteneurs Docker, logiciels installés.
 
 ## Installation
 
@@ -59,6 +59,18 @@ Sans questions : `sudo horus-agent uptime-kuma --url http://192.168.1.10:3001 --
 L'agent lit seulement `/metrics`. La clé reste sur la machine. Des adresses surveillées, seuls le protocole, l'hôte et le port sont transmis.
 
 Avec Uptime Kuma 1.x, `/metrics` ne donne pas l'identifiant des sondes : en renommer une ou changer son adresse la fait passer pour une nouvelle, à replacer. Uptime Kuma 2 n'a pas cette limite.
+
+## Logiciels installés
+
+Avec la case « Logiciels installés » (0.5.0), l'agent relève une fois par jour, sans droits root :
+
+- les paquets et leur version (Debian, Ubuntu et dérivés) ;
+- les services systemd en marche : nom, description et programme lancé, jamais ses arguments ;
+- les programmes installés à la main : ce qui n'appartient à aucun paquet dans `/opt`, `/srv` et `/usr/local`, ou est lancé par un service.
+
+Il ne lance aucun programme pour connaître sa version : il la lit dans ses fichiers quand elle s'y trouve. Il ne parcourt ni les dossiers personnels, ni ce que son compte ne peut pas lire. Snap, Flatpak et les paquets pip ou npm ne sont pas détaillés.
+
+Un agent installé avant la 0.5.0 ne relève rien de plus après sa mise à jour : cochez la case avec `sudo horus-agent configure`.
 
 ## Fichiers
 
