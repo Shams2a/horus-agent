@@ -24,9 +24,11 @@ const (
 	MinReportInterval     = 15 * time.Second
 	MaxReportInterval     = 300 * time.Second
 	// 24 h de mesures à une par minute (§ 4).
-	MaxBuffered  = 24 * 60
-	FactsMaxAge  = time.Hour
-	backoffStart = 5 * time.Second
+	MaxBuffered = 24 * 60
+	FactsMaxAge = time.Hour
+	// Un relevé des logiciels par jour (§ 6 quater).
+	SoftwareInterval = 24 * time.Hour
+	backoffStart     = 5 * time.Second
 	// Une minute au plus : au retour du réseau, la machine ne doit pas rester
 	// affichée injoignable plusieurs minutes. 0.1.0 et 0.1.1 allaient jusqu'à 5 min.
 	backoffMax = time.Minute
@@ -49,6 +51,7 @@ type Collector interface {
 	Prime()
 	Sample(ctx context.Context, collectors []string) protocol.Sample
 	Facts(ctx context.Context) protocol.Facts
+	Software(ctx context.Context) *protocol.Software
 }
 
 // KumaReader lit les sondes d'un Uptime Kuma. En cas d'échec, la mesure
@@ -104,6 +107,11 @@ type Runner struct {
 	// Version déjà déposée pour le service d'aide : Network la redemande à
 	// chaque envoi tant que l'agent n'a pas redémarré.
 	stagedVersion string
+	// Dernier relevé des logiciels, et s'il reste à proposer à Network. Un
+	// relevé n'est envoyé qu'une fois : refusé, il attend le suivant.
+	software        *protocol.Software
+	softwareAt      time.Time
+	softwarePending bool
 }
 
 func (r *Runner) init() {
@@ -303,12 +311,55 @@ func (r *Runner) Flush(ctx context.Context) error {
 				return err
 			}
 		}
+		if err := r.sendSoftware(ctx, resp.SoftwareHash); err != nil {
+			return err
+		}
 		if r.applyKumaOrder(ctx, resp.UptimeKuma) {
 			// L'admin attend la réponse : elle part avec la nouvelle fiche.
 			facts = r.facts(ctx)
 			first = true
 		}
 	}
+	return nil
+}
+
+// sendSoftware relève les logiciels une fois par jour et les envoie, dans un
+// envoi à part, si Network n'a pas déjà ce relevé.
+func (r *Runner) sendSoftware(ctx context.Context, known protocol.OptionalString) error {
+	if !known.Present || !r.Config.Has(protocol.CollectorSoftware) {
+		return nil
+	}
+	if r.software == nil || r.Now().Sub(r.softwareAt) >= SoftwareInterval {
+		r.software, r.softwareAt, r.softwarePending = r.Collector.Software(ctx), r.Now(), true
+		r.software.CollectedAt = r.software.CollectedAt.Add(r.Client.Offset())
+	}
+	if known.Value == r.software.Hash {
+		// Réarmé : si Network perd ce relevé, il lui sera renvoyé.
+		r.softwarePending = true
+		return nil
+	}
+	if !r.softwarePending {
+		return nil
+	}
+	_, err := r.Client.Report(ctx, protocol.ReportRequest{
+		AgentVersion: r.Version,
+		SentAt:       r.Now().UTC(),
+		Samples:      []protocol.Sample{},
+		Software:     r.software,
+	})
+	switch client.StatusOf(err) {
+	case http.StatusGone:
+		return ErrRevoked
+	case http.StatusBadRequest, http.StatusRequestEntityTooLarge:
+		r.Log.Error("Network a refusé la liste des logiciels", "erreur", err)
+		err = nil
+	}
+	if err != nil {
+		// Les mesures sont déjà parties : la liste attend le prochain envoi.
+		r.Log.Warn("envoi des logiciels impossible, nouvel essai au prochain envoi", "erreur", err)
+		return nil
+	}
+	r.softwarePending = false
 	return nil
 }
 

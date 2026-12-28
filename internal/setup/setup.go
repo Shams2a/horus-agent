@@ -43,7 +43,7 @@ func defaultCollectors() []string {
 	if _, err := exec.LookPath("systemctl"); err == nil {
 		out = append(out, protocol.CollectorSystemd)
 	}
-	return out
+	return append(out, protocol.CollectorSoftware)
 }
 
 func collectorOptions(selected []string) []Option {
@@ -51,11 +51,12 @@ func collectorOptions(selected []string) []Option {
 		{Label: "Système : processeur, mémoire, disques, réseau", Checked: slices.Contains(selected, protocol.CollectorSystem)},
 		{Label: "Services systemd en échec", Checked: slices.Contains(selected, protocol.CollectorSystemd)},
 		{Label: "Conteneurs Docker", Detail: dockerWarning, Checked: slices.Contains(selected, protocol.CollectorDocker)},
+		{Label: "Logiciels installés : paquets, services actifs, programmes installés à la main", Checked: slices.Contains(selected, protocol.CollectorSoftware)},
 	}
 }
 
 func checkedCollectors(options []Option) []string {
-	names := []string{protocol.CollectorSystem, protocol.CollectorSystemd, protocol.CollectorDocker}
+	names := []string{protocol.CollectorSystem, protocol.CollectorSystemd, protocol.CollectorDocker, protocol.CollectorSoftware}
 	var out []string
 	for i, o := range options {
 		if o.Checked {
@@ -72,12 +73,12 @@ func ParseMetrics(value string) ([]string, error) {
 		m = strings.TrimSpace(m)
 		switch m {
 		case "":
-		case protocol.CollectorSystem, protocol.CollectorSystemd, protocol.CollectorDocker:
+		case protocol.CollectorSystem, protocol.CollectorSystemd, protocol.CollectorDocker, protocol.CollectorSoftware:
 			if !slices.Contains(out, m) {
 				out = append(out, m)
 			}
 		default:
-			return nil, fmt.Errorf("collecteur inconnu : %s (system, systemd ou docker)", m)
+			return nil, fmt.Errorf("collecteur inconnu : %s (system, systemd, docker ou software)", m)
 		}
 	}
 	return out, nil

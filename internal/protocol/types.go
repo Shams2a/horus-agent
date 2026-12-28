@@ -2,7 +2,10 @@
 // (docs/protocole.md) : structures JSON et signature des requêtes.
 package protocol
 
-import "time"
+import (
+	"encoding/json"
+	"time"
+)
 
 // Chemins de l'API, relatifs à l'adresse de base (api_url).
 const (
@@ -17,6 +20,8 @@ const (
 	CollectorSystem  = "system"
 	CollectorSystemd = "systemd"
 	CollectorDocker  = "docker"
+	// CollectorSoftware : logiciels installés (0.5.0, § 6 quater).
+	CollectorSoftware = "software"
 )
 
 // CapabilityRemoteUninstall : le service d'aide root est installé, la
@@ -90,6 +95,9 @@ type ReportRequest struct {
 	Samples      []Sample  `json:"samples"`
 	// UptimeKumaResult : ce qu'a donné la dernière KumaOrder (§ 6 ter).
 	UptimeKumaResult *KumaResult `json:"uptime_kuma_result,omitempty"`
+	// Software : logiciels installés, seulement si Network n'a pas déjà ce
+	// relevé (§ 6 quater).
+	Software *Software `json:"software,omitempty"`
 }
 
 type UpdateOrder struct {
@@ -123,6 +131,27 @@ type ReportResponse struct {
 	Update          *UpdateOrder `json:"update"`
 	Uninstall       bool         `json:"uninstall"`
 	UptimeKuma      *KumaOrder   `json:"uptime_kuma"`
+	// SoftwareHash : empreinte du relevé que Network possède, vide s'il n'en a
+	// pas. Absent : Network antérieur à l'inventaire, l'agent n'envoie rien.
+	SoftwareHash OptionalString `json:"software_hash"`
+}
+
+// OptionalString distingue un champ absent (Present faux) de null.
+type OptionalString struct {
+	Present bool
+	Value   string
+}
+
+func (o *OptionalString) UnmarshalJSON(raw []byte) error {
+	o.Present = true
+	var v *string
+	if err := json.Unmarshal(raw, &v); err != nil {
+		return err
+	}
+	if v != nil {
+		o.Value = *v
+	}
+	return nil
 }
 
 // ErrorBody est le format d'erreur de toutes les routes (§ 1).
@@ -317,4 +346,55 @@ type Monitor struct {
 type UptimeKuma struct {
 	Monitors []Monitor `json:"monitors"`
 	Error    string    `json:"error,omitempty"`
+}
+
+// --- Logiciels installés (§ 6 quater) --------------------------------------
+
+// PackageManagerDpkg : Debian, Ubuntu et dérivés, seuls pris en charge.
+const PackageManagerDpkg = "dpkg"
+
+type Software struct {
+	// Hash : SHA-256 du reste du relevé, sans CollectedAt.
+	Hash        string    `json:"hash"`
+	CollectedAt time.Time `json:"collected_at"`
+	SoftwareContent
+}
+
+type SoftwareContent struct {
+	// PackageManager est vide sur un système sans dpkg : Packages et Programs
+	// ne sont alors pas relevés.
+	PackageManager string            `json:"package_manager"`
+	Packages       []SoftwarePackage `json:"packages"`
+	Services       []SoftwareService `json:"services"`
+	Programs       []SoftwareProgram `json:"programs"`
+	// Truncated : une des listes dépassait la limite d'envoi.
+	Truncated bool `json:"truncated"`
+}
+
+type SoftwarePackage struct {
+	Name    string `json:"name"`
+	Version string `json:"version"`
+	Arch    string `json:"arch,omitempty"`
+	// Paquet source, seulement s'il diffère : c'est lui que citent les avis de
+	// sécurité Debian et Ubuntu.
+	Source        string `json:"source,omitempty"`
+	SourceVersion string `json:"source_version,omitempty"`
+}
+
+// SoftwareService : service systemd en marche. Path est le programme lancé,
+// sans ses arguments, qui peuvent contenir des secrets.
+type SoftwareService struct {
+	Name        string `json:"name"`
+	Description string `json:"description,omitempty"`
+	Path        string `json:"path,omitempty"`
+	Package     string `json:"package,omitempty"`
+}
+
+// SoftwareProgram : programme qui n'appartient à aucun paquet. Version vide si
+// elle n'est pas lisible dans ses fichiers : l'agent ne lance jamais un
+// programme pour la lui demander.
+type SoftwareProgram struct {
+	Name    string `json:"name"`
+	Path    string `json:"path"`
+	Version string `json:"version,omitempty"`
 }
